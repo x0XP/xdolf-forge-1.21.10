@@ -115,9 +115,30 @@ public abstract class ClientModule {
         enabled = value;
         Minecraft mc = Minecraft.getInstance();
         boolean worldReady = mc.player != null && mc.level != null && mc.getConnection() != null;
-        if (value && (!requiresWorld || worldReady)) activate(mc);
-        else reset(mc);
+        if (value && (!requiresWorld || worldReady)) activateSafely(mc);
+        else resetSafely(mc);
         ClientConfig.save(ClientRuntime.MODULES);
+    }
+
+    public final void activateSafely(Minecraft mc) {
+        try {
+            activate(mc);
+        } catch (RuntimeException failure) {
+            if (Boolean.getBoolean("xdolf.smokeTest")) throw failure;
+            enabled = false;
+            com.mojang.logging.LogUtils.getLogger().error("Xdolf disabled {} during activation", name, failure);
+            resetSafely(mc);
+        }
+    }
+
+    public final void resetSafely(Minecraft mc) {
+        try {
+            reset(mc);
+        } catch (RuntimeException failure) {
+            if (Boolean.getBoolean("xdolf.smokeTest")) throw failure;
+            enabled = false;
+            com.mojang.logging.LogUtils.getLogger().error("Xdolf disabled {} during reset", name, failure);
+        }
     }
 
     public abstract void tick(Minecraft mc);

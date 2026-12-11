@@ -43,6 +43,8 @@ public final class ClientRuntime {
     private static net.minecraft.client.player.LocalPlayer previousPlayer;
     private static boolean standaloneModulesStarted;
 
+    private static boolean hudFailed;
+
     public static void register() {
         WorldVisuals.register();
         MarkerVisuals.register();
@@ -70,7 +72,14 @@ public final class ClientRuntime {
             ResourceLocation.fromNamespaceAndPath(Xdolf.ID, "hud"), (graphics, delta) -> {
                 Minecraft mc = Minecraft.getInstance();
                 if (mc.player == null || mc.options.hideGui) return;
-                Hud.render(graphics);
+                if (hudFailed) return;
+                try {
+                    Hud.render(graphics);
+                } catch (RuntimeException failure) {
+                    if (Boolean.getBoolean("xdolf.smokeTest")) throw failure;
+                    hudFailed = true;
+                    LogUtils.getLogger().error("Xdolf HUD disabled until restart", failure);
+                }
             }));
     }
 
@@ -91,7 +100,7 @@ public final class ClientRuntime {
             if (status.activity() == ModuleManager.Activity.WAITING_FOR_WORLD) continue;
             if (status.activity() == ModuleManager.Activity.SUSPENDED
                 || status.activity() == ModuleManager.Activity.MISSING_DEPENDENCY) {
-                module.reset(mc);
+                module.resetSafely(mc);
                 continue;
             }
             if (status.activity() == ModuleManager.Activity.PAUSED && !respawnScreen) continue;
@@ -115,25 +124,20 @@ public final class ClientRuntime {
         standaloneModulesStarted = true;
         for (ClientModule module : MODULES) {
             if (!module.enabled() || module.requiresWorld()) continue;
-            try {
-                module.activate(mc);
-            } catch (RuntimeException error) {
-                module.setEnabled(false);
-                LogUtils.getLogger().error("Xdolf disabled failed standalone module {}", module.name, error);
-            }
+            module.activateSafely(mc);
         }
     }
 
     public static void updateSession(Minecraft mc) {
         if (mc.level == previousLevel && mc.player == previousPlayer) return;
         ChatQueue.clear();
-        for (var module : MODULES) if (module.requiresWorld()) module.reset(mc);
+        for (var module : MODULES) if (module.requiresWorld()) module.resetSafely(mc);
         previousLevel = mc.level;
         previousPlayer = mc.player;
         Commands.worldChanged(mc);
         if (mc.level != null && mc.player != null)
             for (var module : MODULES)
-                if (module.enabled() && module.requiresWorld()) module.activate(mc);
+                if (module.enabled() && module.requiresWorld()) module.activateSafely(mc);
     }
 
     private static void key(InputEvent.Key event) { handleKey(event.getKey(),event.getAction()); }

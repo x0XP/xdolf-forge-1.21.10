@@ -140,23 +140,45 @@ public final class XdolfFont {
         String key = (compact ? "compact_" : "main_") + base.scale + "_" + page;
         FontAtlas cached = EXTRA_ATLASES.get(key);
         if (cached != null) return cached;
-        if (EXTRA_ATLASES.size() >= MAX_EXTRA_ATLASES) {
-            FontAtlas primary = compact ? compactAtlas() : atlas();
-            return REPLACEMENT_ATLASES.computeIfAbsent(primary.texture, ignored -> {
-                int[] widths = new int[GLYPH_COUNT], xs = new int[GLYPH_COUNT], ys = new int[GLYPH_COUNT];
-                java.util.Arrays.fill(widths, primary.width['?']);
-                java.util.Arrays.fill(xs, primary.x['?']);
-                java.util.Arrays.fill(ys, primary.y['?']);
-                return new FontAtlas(primary.scale, primary.textureHeight, primary.glyphHeight,
-                    primary.cellPadding, primary.visibleTop, primary.visibleBottom, widths, xs, ys, primary.texture);
-            });
+        if (EXTRA_ATLASES.size() < MAX_EXTRA_ATLASES) {
+            try {
+                return EXTRA_ATLASES.computeIfAbsent(key, ignored -> buildAtlas(base.scale,
+                    compact ? COMPACT_FONT_SIZE : BASE_FONT_SIZE, "font_page_" + key + "_", "unicode", page));
+            } catch (RuntimeException failure) {
+                if (Boolean.getBoolean("xdolf.smokeTest")) throw failure;
+                com.mojang.logging.LogUtils.getLogger().error("Xdolf replacing failed font page {}", key, failure);
+                FontAtlas fallback = replacementAtlas(compact);
+                EXTRA_ATLASES.put(key, fallback);
+                return fallback;
+            }
         }
-        return EXTRA_ATLASES.computeIfAbsent(key, ignored -> buildAtlas(base.scale,
-            compact ? COMPACT_FONT_SIZE : BASE_FONT_SIZE, "font_page_" + key + "_", "unicode", page));
+        return replacementAtlas(compact);
+    }
+
+    private static FontAtlas replacementAtlas(boolean compact) {
+        FontAtlas primary = compact ? compactAtlas() : atlas();
+        return REPLACEMENT_ATLASES.computeIfAbsent(primary.texture, ignored -> {
+            int[] widths = new int[GLYPH_COUNT], xs = new int[GLYPH_COUNT], ys = new int[GLYPH_COUNT];
+            java.util.Arrays.fill(widths, primary.width['?']);
+            java.util.Arrays.fill(xs, primary.x['?']);
+            java.util.Arrays.fill(ys, primary.y['?']);
+            return new FontAtlas(primary.scale, primary.textureHeight, primary.glyphHeight,
+                primary.cellPadding, primary.visibleTop, primary.visibleBottom, widths, xs, ys, primary.texture);
+        });
+
     }
 
     private static FontAtlas buildAtlas(int scale,int baseFontSize,String texturePrefix,String role) {
-        return buildAtlas(scale,baseFontSize,texturePrefix,role,0);
+        try {
+            return buildAtlas(scale,baseFontSize,texturePrefix,role,0);
+        } catch (RuntimeException failure) {
+            if (scale <= 1 || Boolean.getBoolean("xdolf.smokeTest")) throw failure;
+            com.mojang.logging.LogUtils.getLogger().error("Xdolf falling back from font scale {}", scale, failure);
+            FontAtlas[] cache = role.equals("compact") ? COMPACT_ATLASES : ATLASES;
+            if (cache[scale-1] == null)
+                cache[scale-1] = buildAtlas(scale-1,baseFontSize,texturePrefix,role);
+            return cache[scale-1];
+        }
     }
 
     private static FontAtlas buildAtlas(int scale,int baseFontSize,String texturePrefix,String role,int page) {

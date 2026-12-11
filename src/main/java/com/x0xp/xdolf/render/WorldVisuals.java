@@ -94,19 +94,43 @@ public final class WorldVisuals implements FramePassManager.PassDefinition {
 
     /** Draw after level rendering so OptiFine's final shader composite cannot overwrite the overlays. */
     public static void renderAfterLevel(Matrix4f worldProjection) {
-        INSTANCE.renderScene(worldProjection);
+        if (failed) return;
+        try {
+            INSTANCE.renderScene(worldProjection);
+        } catch (RuntimeException failure) {
+            disable(failure);
+        }
+    }
+
+    private static boolean failed;
+
+    private static void disable(RuntimeException failure) {
+        if (Boolean.getBoolean("xdolf.smokeTest")) throw failure;
+        failed = true;
+        INSTANCE.scene = Scene.empty();
+        com.mojang.logging.LogUtils.getLogger().error("Xdolf WorldVisuals disabled until restart", failure);
     }
 
     @Override
     public void targets(LevelTargetBundle targets,FramePass pass) {
         targets.main=pass.readsAndWrites(targets.main);
-        var mc=Minecraft.getInstance();
-        scene=extract(mc,mc.gameRenderer.getMainCamera().getPartialTickTime());
+        if (failed) return;
+        try {
+            var mc=Minecraft.getInstance();
+            scene=extract(mc,mc.gameRenderer.getMainCamera().getPartialTickTime());
+        } catch (RuntimeException failure) {
+            disable(failure);
+        }
     }
 
     public void extracts(LevelTargetBundle targets,FramePass pass,DeltaTracker delta) {
         targets.main=pass.readsAndWrites(targets.main);
-        scene=extract(Minecraft.getInstance(),delta.getGameTimeDeltaPartialTick(false));
+        if (failed) return;
+        try {
+            scene=extract(Minecraft.getInstance(),delta.getGameTimeDeltaPartialTick(false));
+        } catch (RuntimeException failure) {
+            disable(failure);
+        }
     }
 
     @Override
@@ -135,8 +159,8 @@ public final class WorldVisuals implements FramePassManager.PassDefinition {
 
         var modelView=RenderSystem.getModelViewStack();
         modelView.pushMatrix();
-        modelView.identity();
         try(var storage=new ByteBufferBuilder(65536)) {
+            modelView.identity();
             var buffers=MultiBufferSource.immediate(storage);
             for(var box:scene.boxes)drawBox(buffers,pose.last().pose(),box,scene.camera);
             for(var segment:scene.lines) {

@@ -70,24 +70,48 @@ public final class MarkerVisuals implements FramePassManager.PassDefinition {
 
     /** Draw marker primitives after level rendering instead of into OptiFine's transient target. */
     public static void renderAfterLevel() {
-        INSTANCE.renderScene();
+        if (failed) return;
+        try {
+            INSTANCE.renderScene();
+        } catch (RuntimeException failure) {
+            disable(failure);
+        }
+    }
+
+    private static boolean failed;
+
+    private static void disable(RuntimeException failure) {
+        if (Boolean.getBoolean("xdolf.smokeTest")) throw failure;
+        failed = true;
+        INSTANCE.scene = Scene.empty();
+        com.mojang.logging.LogUtils.getLogger().error("Xdolf MarkerVisuals disabled until restart", failure);
     }
 
     @Override
     public void targets(LevelTargetBundle targets,FramePass pass) {
         targets.main=pass.readsAndWrites(targets.main);
-        var mc=Minecraft.getInstance();
-        float partial=mc.gameRenderer.getMainCamera().getPartialTickTime();
-        scene=extract(mc,partial);
-        submitLogoutModels(mc,partial);
+        if (failed) return;
+        try {
+            var mc=Minecraft.getInstance();
+            float partial=mc.gameRenderer.getMainCamera().getPartialTickTime();
+            scene=extract(mc,partial);
+            submitLogoutModels(mc,partial);
+        } catch (RuntimeException failure) {
+            disable(failure);
+        }
     }
 
     public void extracts(LevelTargetBundle targets,FramePass pass,DeltaTracker delta) {
         targets.main=pass.readsAndWrites(targets.main);
-        var mc=Minecraft.getInstance();
-        float partial=delta.getGameTimeDeltaPartialTick(false);
-        scene=extract(mc,partial);
-        submitLogoutModels(mc,partial);
+        if (failed) return;
+        try {
+            var mc=Minecraft.getInstance();
+            float partial=delta.getGameTimeDeltaPartialTick(false);
+            scene=extract(mc,partial);
+            submitLogoutModels(mc,partial);
+        } catch (RuntimeException failure) {
+            disable(failure);
+        }
     }
 
     @Override
@@ -112,8 +136,8 @@ public final class MarkerVisuals implements FramePassManager.PassDefinition {
 
         var modelView=RenderSystem.getModelViewStack();
         modelView.pushMatrix();
-        modelView.identity();
         try(var storage=new ByteBufferBuilder(32768)) {
+            modelView.identity();
             var buffers=MultiBufferSource.immediate(storage);
             for(var box:scene.boxes)drawBox(buffers,pose.last().pose(),box,scene.camera);
             for(var segment:scene.lines) {
