@@ -3,7 +3,7 @@ name: Build Xdolf Forge 1.21.10
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, fix/client-crash-guards]
   pull_request:
 
 concurrency:
