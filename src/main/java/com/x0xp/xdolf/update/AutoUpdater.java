@@ -272,6 +272,7 @@ public final class AutoUpdater {
                     target.sha256().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.US_ASCII)))
                 throw new SecurityException("GitHub SHA-256 verification failed");
         }
+        UpdateBootstrap.validateJar(file);
     }
 
     private static Path locateCurrentJar(Path mods) throws Exception {

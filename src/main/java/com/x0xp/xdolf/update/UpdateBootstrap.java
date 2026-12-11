@@ -2,7 +2,6 @@ package com.x0xp.xdolf.update;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -61,24 +60,61 @@ public final class UpdateBootstrap {
         Thread.sleep(450L);
     }
 
-    private static void install(Path oldJar, Path downloadedJar, Path finalJar) throws Exception {
-        IOException last = null;
-        for (int attempt = 0; attempt < 80; attempt++) {
-            try {
-                if (!oldJar.equals(finalJar)) Files.deleteIfExists(oldJar);
-                try {
-                    Files.move(downloadedJar, finalJar,
-                        StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException ignored) {
-                    Files.move(downloadedJar, finalJar, StandardCopyOption.REPLACE_EXISTING);
+    static void validateJar(Path path) throws IOException {
+        try (var jar = new java.util.jar.JarFile(path.toFile())) {
+            for (String required : List.of("META-INF/mods.toml", "xdolf.mixins.json",
+                    "com/x0xp/xdolf/core/Xdolf.class")) {
+                var entry = jar.getJarEntry(required);
+                if (entry == null || entry.getSize() <= 0)
+                    throw new IOException("Invalid Xdolf archive, missing " + required);
+            }
+            var entries = jar.entries();
+            byte[] buffer = new byte[65536];
+            while (entries.hasMoreElements()) {
+                var entry = entries.nextElement();
+                if (entry.isDirectory()) continue;
+                var crc = new java.util.zip.CRC32();
+                long count = 0;
+                try (var input = jar.getInputStream(entry)) {
+                    int read;
+                    while ((read = input.read(buffer)) != -1) {
+                        count += read;
+                        crc.update(buffer, 0, read);
+                    }
                 }
-                return;
-            } catch (IOException error) {
-                last = error;
-                Thread.sleep(250L);
+                if (count != entry.getSize() || crc.getValue() != entry.getCrc())
+                    throw new IOException("Corrupt Xdolf entry " + entry.getName());
             }
         }
-        throw last == null ? new IOException("Could not install Xdolf update") : last;
+    }
+
+    static void install(Path oldJar, Path downloadedJar, Path finalJar) throws Exception {
+        validateJar(downloadedJar);
+        if (oldJar.equals(finalJar)) {
+            Files.move(downloadedJar, finalJar, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            return;
+        }
+        if (Files.exists(finalJar)) throw new java.nio.file.FileAlreadyExistsException(finalJar.toString());
+        // All three files live in mods. Fail closed if atomic rename is unsupported.
+        Files.move(downloadedJar, finalJar, StandardCopyOption.ATOMIC_MOVE);
+        try {
+            for (int attempt = 0; ; attempt++) {
+                try {
+                    Files.deleteIfExists(oldJar);
+                    return;
+                } catch (IOException locked) {
+                    if (attempt >= 79 || !(locked instanceof java.nio.file.FileSystemException)) throw locked;
+                    Thread.sleep(250L);
+                }
+            }
+        } catch (Exception failure) {
+            try {
+                Files.move(finalJar, downloadedJar, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException rollback) {
+                failure.addSuppressed(rollback);
+            }
+            throw failure;
+        }
     }
 
     private static String decode(String value) {
